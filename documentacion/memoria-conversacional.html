@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<title>Memoria conversacional — dos procesos</title>
+<style>
+  @page { size: A4; margin: 14mm 13mm; }
+  * { box-sizing: border-box; }
+  body {
+    font-family: "Segoe UI", Calibri, sans-serif;
+    color: #1a1a1a;
+    font-size: 10.5pt;
+    line-height: 1.4;
+    margin: 0;
+  }
+  h1 { font-size: 17pt; margin: 0 0 4px; }
+  h2 {
+    font-size: 12.5pt;
+    margin: 16px 0 6px;
+    padding-bottom: 3px;
+    border-bottom: 1.5px solid #2f6f4e;
+  }
+  h3 { font-size: 11pt; margin: 12px 0 4px; color: #1e3d2f; }
+  p { margin: 5px 0; }
+  .meta { color: #444; font-size: 9.5pt; margin-bottom: 10px; }
+  .verdict {
+    border: 1px solid #2f6f4e;
+    background: #f3f8f5;
+    padding: 9px 11px;
+    margin: 8px 0 4px;
+  }
+  .kpis { display: flex; gap: 8px; margin: 10px 0; }
+  .kpi {
+    flex: 1;
+    border: 1px solid #ccc;
+    padding: 8px 10px;
+  }
+  .kpi b { display: block; font-size: 12pt; color: #1e3d2f; }
+  .kpi span { font-size: 8.5pt; color: #333; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 9.5pt; }
+  th, td {
+    border-bottom: 1px solid #ddd;
+    text-align: left;
+    padding: 4px 6px;
+    vertical-align: top;
+  }
+  th { font-size: 8.5pt; color: #333; background: #f5f5f5; }
+  code, .mono {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 8.5pt;
+  }
+  pre {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 8pt;
+    background: #f6f6f6;
+    border: 1px solid #ddd;
+    padding: 8px 10px;
+    margin: 6px 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .flow {
+    border: 1px solid #ccc;
+    padding: 8px 10px;
+    margin: 6px 0;
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 8.5pt;
+    line-height: 1.55;
+    background: #fafafa;
+  }
+  .tag {
+    display: inline-block;
+    font-size: 8pt;
+    font-weight: 600;
+    padding: 1px 6px;
+    border: 1px solid #2f6f4e;
+    color: #2f6f4e;
+    margin-right: 4px;
+  }
+  .tag.batch { border-color: #8a5a00; color: #8a5a00; }
+  .tag.live { border-color: #1a4f8a; color: #1a4f8a; }
+  .note {
+    font-size: 9pt;
+    color: #222;
+    border: 1px solid #ccc;
+    padding: 7px 9px;
+    margin-top: 10px;
+  }
+  .src { font-size: 8pt; color: #555; }
+  ul { margin: 4px 0 6px 18px; padding: 0; }
+  li { margin: 2px 0; }
+  .page-break { page-break-before: always; }
+  caption {
+    caption-side: bottom;
+    text-align: left;
+    font-size: 8pt;
+    color: #555;
+    padding-top: 3px;
+  }
+</style>
+</head>
+<body>
+
+  <h1>Memoria conversacional: dos procesos</h1>
+  <p class="meta">
+    PAP — ITESO · Evidencia técnica de implementación<br>
+    Noviembre 2026 · Código en <span class="mono">1raEntrega/</span>
+  </p>
+
+  <div class="verdict">
+    El sistema mantiene <strong>dos memorias distintas</strong>.
+    La conversación <strong>vendedor–cliente</strong> (WhatsApp) se resume en
+    <em>batch</em> cada ~5 minutos.
+    La conversación <strong>vendedor–agente</strong> actualiza su ventana
+    <em>en cada</em> <span class="mono">POST /chat</span>.
+  </div>
+
+  <div class="kpis">
+    <div class="kpi">
+      <b>Vendedor ↔ cliente</b>
+      <span>Batch · episodios WhatsApp · cada 300 s</span>
+    </div>
+    <div class="kpi">
+      <b>Vendedor ↔ agente</b>
+      <span>Por solicitud · ai_memory · cada /chat</span>
+    </div>
+    <div class="kpi">
+      <b>No se mezclan</b>
+      <span>Tablas, disparadores y consumidores distintos</span>
+    </div>
+  </div>
+
+  <h2>1. Comparativa</h2>
+  <table>
+    <thead>
+      <tr>
+        <th>Aspecto</th>
+        <th>Vendedor–cliente (WhatsApp)</th>
+        <th>Vendedor–agente (/chat)</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>Propósito</td>
+        <td>Resumir diálogos con contactos para consultas posteriores</td>
+        <td>Recordar el hilo del asesor con el agente sin reenviar todo el chat</td>
+      </tr>
+      <tr>
+        <td>Disparo</td>
+        <td><span class="tag batch">BATCH</span> loop cada 300 s al arrancar el server</td>
+        <td><span class="tag live">POR REQUEST</span> al terminar cada turno exitoso</td>
+      </tr>
+      <tr>
+        <td>Entrada</td>
+        <td>Mensajes WhatsApp pendientes desde el último <span class="mono">window_to</span></td>
+        <td>Campo <span class="mono">new_summary</span> del output estructurado del agente</td>
+      </tr>
+      <tr>
+        <td>Persistencia</td>
+        <td><span class="mono">whatsapp_conversation_episode</span> + topics</td>
+        <td><span class="mono">ai_memory</span> (+ caché Redis del par de ventanas)</td>
+      </tr>
+      <tr>
+        <td>Historial crudo</td>
+        <td><span class="mono">whatsapp_message</span></td>
+        <td><span class="mono">chat_messages</span> (UI; no va al prompt del modelo)</td>
+      </tr>
+      <tr>
+        <td>Ventana temporal</td>
+        <td>Abierta hasta fin de día (o más si hay mensajes nuevos)</td>
+        <td>Abierta hasta medianoche America/Mexico_City (~24 h)</td>
+      </tr>
+      <tr>
+        <td>Consumo</td>
+        <td><span class="mono">buscarEstado</span>, <span class="mono">topics</span> / episodios</td>
+        <td>Prompt (“Ventana actual / cerrada”) y query <span class="mono">memories</span></td>
+      </tr>
+      <tr>
+        <td>Código clave</td>
+        <td><span class="mono">AI/episode_chain.py</span>, <span class="mono">api/managers/episodes.py</span></td>
+        <td><span class="mono">server.py</span> /chat, <span class="mono">api/managers/memory.py</span></td>
+      </tr>
+    </tbody>
+    <caption>Fuente: implementación actual en el repositorio PAP / 1raEntrega.</caption>
+  </table>
+
+  <h2>2. Vendedor ↔ cliente — batch processing</h2>
+  <p>
+    Al iniciar FastAPI, el lifespan crea una tarea asíncrona que nunca espera un mensaje
+    WhatsApp individual: cada cinco minutos procesa <em>todo lo pendiente</em>.
+  </p>
+
+  <div class="flow">
+server.py · lifespan
+  └─ asyncio.create_task(_episode_loop)
+       └─ while True:
+            process_pending()          # AI/episode_chain.py
+            asyncio.sleep(300)         # 5 minutos
+
+process_pending()
+  1. episodes.list_pending()
+       → conversaciones con mensajes posteriores al último episodio
+  2. extract_episode(mensajes, resumen_actual)
+       → LLM → { summary, topics }
+  3. episodes.upsert_current(...)
+       → UPDATE o INSERT en whatsapp_conversation_episode
+       → refresca whatsapp_episode_topic
+  </div>
+
+  <h3>Criterio de “pendiente”</h3>
+  <p>
+    <span class="mono">list_pending</span> agrupa mensajes de
+    <span class="mono">whatsapp_message</span> cuyo <span class="mono">cat</span>
+    es mayor que el <span class="mono">window_to</span> del último episodio
+    (o desde −∞ si no hay episodio). Incluye el resumen abierto si existe, para
+    que el modelo <em>integre</em> mensajes nuevos con el relato previo.
+  </p>
+
+  <h3>Evidencia observable</h3>
+  <ul>
+    <li>Logs: <span class="mono">[EPISODES] pendientes: N conversaciones</span> y
+        <span class="mono">[EPISODES] procesadas: N</span>.</li>
+    <li>SQL: filas nuevas/actualizadas en <span class="mono">whatsapp_conversation_episode</span>
+        con <span class="mono">summary</span>, <span class="mono">window_from</span>,
+        <span class="mono">window_to</span> y <span class="mono">model</span>.</li>
+    <li>El agente consulta esa memoria vía GraphQL
+        (<span class="mono">buscarEstado</span>, <span class="mono">topics → episodes</span>),
+        no vía el prompt del chat.</li>
+  </ul>
+
+  <p class="src">
+    Archivos: <span class="mono">server.py</span> (_episode_loop),
+    <span class="mono">AI/episode_chain.py</span> (process_pending, extract_episode),
+    <span class="mono">api/managers/episodes.py</span> (list_pending, upsert_current).
+  </p>
+
+  <!-- página 2 -->
+  <div class="page-break"></div>
+
+  <h2>3. Vendedor ↔ agente — actualización por solicitud</h2>
+  <p>
+    Cada pregunta del asesor dispara un ciclo completo de memoria en el mismo request:
+    leer contexto → generar respuesta + <span class="mono">new_summary</span> → persistir.
+  </p>
+
+  <div class="flow">
+POST /chat { message, chat_id? }
+  1. append_message(chat_id, "user", message)     → chat_messages
+  2. closed, current = context_for_prompt(chat_id)
+       → Redis (par de ventanas) o DB ai_memory
+  3. Prompt = Hoy + Ventana cerrada + Ventana actual + Pregunta
+  4. Runner.run(agent) → AiResponse
+       { response, new_summary, title?, errors }
+  5. save_current(chat_id, new_summary)           → ai_memory (+ Redis)
+  6. append_message(chat_id, "assistant", reply)  → chat_messages
+  7. Log: [AGENT] ventana actual: '…'
+  </div>
+
+  <h3>Qué ve el modelo (y qué no)</h3>
+  <ul>
+    <li><strong>Sí:</strong> la ventana cerrada más reciente y la ventana abierta
+        (relatos en <span class="mono">ai_memory</span>).</li>
+    <li><strong>No:</strong> el historial completo de <span class="mono">chat_messages</span>.
+        Ese historial sirve a la UI (<span class="mono">GET /chat/{id}/history</span>).</li>
+    <li>Si falta un hecho más antiguo: tool/query <span class="mono">memories(q, limit, before)</span>
+        sobre ventanas ya cerradas.</li>
+  </ul>
+
+  <h3>Contrato de salida</h3>
+  <p>
+    El agente no “guarda memoria” como texto libre en la respuesta al usuario.
+    El campo estructurado <span class="mono">new_summary</span> (Pydantic
+    <span class="mono">AiResponse</span>) es el relato de la ventana de ~24 h:
+    qué se preguntó, qué se respondió y hechos con tokens
+    <span class="mono">{uid/nombre}</span>. El server lo escribe con
+    <span class="mono">save_current</span>.
+  </p>
+
+  <h3>Evidencia observable</h3>
+  <ul>
+    <li>Log inmediato tras cada turno:
+        <span class="mono">[AGENT] ventana actual: 'El usuario preguntó…'</span>.</li>
+    <li>Tras un segundo mensaje en el mismo chat, el prompt incluye
+        <span class="mono">Ventana actual:</span> con el resumen del turno anterior
+        (prueba de actualización síncrona).</li>
+    <li>SQL: <span class="mono">SELECT summary, window_from, window_to FROM ai_memory
+        WHERE chat_id = … ORDER BY window_to DESC</span>.</li>
+    <li>Si el modelo falla, <strong>no</strong> se llama a <span class="mono">save_current</span>
+        con un hecho inventado (solo se guarda el mensaje de error en chat_messages).</li>
+  </ul>
+
+  <p class="src">
+    Archivos: <span class="mono">server.py</span> (chat),
+    <span class="mono">AI/output.py</span> (AiResponse),
+    <span class="mono">AI/agent.py</span> (reglas de new_summary),
+    <span class="mono">api/managers/memory.py</span> (context_for_prompt, save_current),
+    <span class="mono">api/db/cache.py</span> (Redis).
+  </p>
+
+  <h2>4. Diagrama de separación</h2>
+  <div class="flow">
+WhatsApp (contacto ↔ asesor)
+  mensajes → whatsapp_message
+                 │
+                 │  cada 300 s (batch)
+                 ▼
+         whatsapp_conversation_episode (+ topics)
+                 │
+                 └── GraphQL: buscarEstado / topics / episodes
+                              (el agente las lee cuando pregunta por clientes)
+
+Chat web (asesor ↔ agente)
+  POST /chat
+      │
+      ├─► chat_messages          (historial UI)
+      │
+      └─► ai_memory              (contexto del prompt, por turno)
+            ├ ventana abierta    (se reescribe en cada /chat)
+            └ ventanas cerradas  (query memories)
+  </div>
+
+  <h2>5. Cómo reproducir la evidencia</h2>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Prueba</th><th>Qué demostrar</th><th>Señal esperada</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>1</td>
+        <td>Levantar server y esperar / forzar un ciclo</td>
+        <td>Batch de episodios</td>
+        <td>Logs <span class="mono">[EPISODES]</span>; filas en episodios</td>
+      </tr>
+      <tr>
+        <td>2</td>
+        <td><span class="mono">POST /chat</span> con una pregunta de datos</td>
+        <td>Memoria por request</td>
+        <td><span class="mono">[AGENT] ventana actual</span> en el mismo request</td>
+      </tr>
+      <tr>
+        <td>3</td>
+        <td>Segundo <span class="mono">POST /chat</span> en el mismo chat_id</td>
+        <td>La ventana se reinyecta</td>
+        <td>El prompt / la respuesta usan hechos del turno 1</td>
+      </tr>
+      <tr>
+        <td>4</td>
+        <td>Preguntar estatus/tema de un contacto WhatsApp</td>
+        <td>Consumo de episodios batch</td>
+        <td>Tool <span class="mono">buscarEstado</span> o <span class="mono">topics</span>; source episode</td>
+      </tr>
+      <tr>
+        <td>5</td>
+        <td>Preguntar “qué hablamos antes en este chat”</td>
+        <td>Memoria del agente (no WhatsApp)</td>
+        <td>Ruta Jev <span class="mono">memoria</span> → query <span class="mono">memories</span></td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <strong>Conclusión.</strong>
+    No hay un único “módulo de memoria”. Hay dos pipelines:
+    uno asíncrono y agrupado para WhatsApp (vendedor–cliente), y uno síncrono
+    por turno para el chat con el agente (vendedor–agente). Comparten la idea de
+    <em>ventana + resumen</em>, pero difieren en disparo, tablas y consumidores.
+  </div>
+
+</body>
+</html>
