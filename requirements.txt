@@ -1,0 +1,10 @@
+openai-agents
+python-dotenv
+fastapi 
+uvicorn 
+httpx
+strawberry-graphql[fastapi]
+psycopg[binary,pool]
+Faker
+redis
+typesafe-sdk
